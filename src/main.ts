@@ -28,11 +28,13 @@ export async function run(): Promise<void> {
       versionCatalog:
         core.getInput('versionCatalog', { required: false }) ||
         'gradle/libs.versions.toml',
-      nexusUrl:
-        core.getInput('nexusUrl', { required: false }) ||
-        'https://maven.twelveiterations.com/service/rest/v1/search',
+      reposiliteUrl:
+        core.getInput('reposiliteUrl', { required: false }) ||
+        'https://maven.twelveiterations.com',
       repository:
-        core.getInput('repository', { required: false }) || 'maven-public',
+        core.getInput('repository', { required: false }) || 'releases',
+      snapshotRepository:
+        core.getInput('snapshotRepository', { required: false }) || 'snapshots',
       groupId:
         core.getInput('groupId', { required: false }) || 'net.blay09.mods',
       rejectIfNotDeclared: getBooleanInput('rejectIfNotDeclared', true),

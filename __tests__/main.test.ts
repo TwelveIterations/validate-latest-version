@@ -26,8 +26,9 @@ describe('run', () => {
       const inputs: Record<string, string> = {
         rootPath: '/repo',
         versionCatalog: 'gradle/libs.versions.toml',
-        nexusUrl: 'https://nexus.example/search',
-        repository: 'maven-public',
+        reposiliteUrl: 'https://reposilite.example',
+        repository: 'releases',
+        snapshotRepository: 'snapshots',
         groupId: 'net.blay09.mods',
         versionKey: 'balm',
         artifactId: 'balm-common',
@@ -68,8 +69,9 @@ describe('run', () => {
     expect(validateLatestVersion).toHaveBeenCalledWith({
       rootPath: '/repo',
       versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
+      reposiliteUrl: 'https://reposilite.example',
+      repository: 'releases',
+      snapshotRepository: 'snapshots',
       groupId: 'net.blay09.mods',
       rejectIfNotDeclared: true,
       rejectOnFutureVersion: true,

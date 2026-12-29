@@ -1,7 +1,7 @@
 {
   "name": "validate-latest-version",
   "description": "Fails when a configured Maven dependency version is not latest on its major.minor branch",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "BlayTheNinth",
   "type": "module",
   "private": true,

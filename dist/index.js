@@ -28182,9 +28182,9 @@ async function validateLatestVersion(options) {
         };
     }
     const branch = versionBranch(configuredVersion);
-    const latestVersion = await findLatestVersion(options, dependency.artifactId, `${branch}.*`, isSnapshotVersion(configuredVersion));
+    const latestVersion = await findLatestVersion(options, branch, isSnapshotVersion(configuredVersion));
     if (!latestVersion) {
-        failures.push(`Could not find a Nexus release for ${dependency.artifactId} ${branch}.*`);
+        failures.push(`Could not find a Reposilite version for ${dependency.artifactId} ${branch}.*`);
         return {
             success: false,
             failures
@@ -28211,54 +28211,33 @@ async function validateLatestVersion(options) {
         failures
     };
 }
-async function findLatestVersion(options, artifactId, versionPattern, configuredVersionIsSnapshot) {
-    const versions = await searchNexus(options, artifactId, versionPattern);
-    const candidates = versions
-        .filter((item) => {
-        if (item.repository === 'maven-releases') {
-            return true;
-        }
-        return (!options.rejectOnSnapshotVersion &&
-            configuredVersionIsSnapshot &&
-            item.repository === 'maven-snapshots');
-    })
-        .map((item) => normalizeNexusVersion(item))
-        .filter((version) => Boolean(version));
-    candidates.sort(compareVersions).reverse();
-    return candidates[0];
-}
-function normalizeNexusVersion(item) {
-    if (!item.version || item.repository !== 'maven-snapshots') {
-        return item.version;
+async function findLatestVersion(options, branch, configuredVersionIsSnapshot) {
+    const repositories = [options.repository];
+    if (configuredVersionIsSnapshot && !options.rejectOnSnapshotVersion) {
+        repositories.push(options.snapshotRepository);
     }
-    return item.version.replace(/-\d{8}\.\d{6}-\d+$/, '-SNAPSHOT');
+    const versions = await Promise.all(repositories.map((repository) => getReposiliteVersions(options, repository)));
+    return versions
+        .flat()
+        .filter((version) => version.startsWith(`${branch}.`))
+        .sort(compareVersions)
+        .at(-1);
 }
-async function searchNexus(options, artifactId, versionPattern) {
-    const queryParams = new URLSearchParams({
-        repository: options.repository,
-        group: options.groupId,
-        name: artifactId,
-        version: versionPattern,
-        sort: 'version'
-    });
-    const items = [];
-    let continuationToken = null;
-    do {
-        if (continuationToken) {
-            queryParams.set('continuationToken', continuationToken);
-        }
-        else {
-            queryParams.delete('continuationToken');
-        }
-        const response = await fetch(`${options.nexusUrl}?${queryParams.toString()}`);
-        if (!response.ok) {
-            throw new Error(`Nexus search failed for ${artifactId}: HTTP ${response.status}`);
-        }
-        const data = (await response.json());
-        items.push(...(data.items ?? []));
-        continuationToken = data.continuationToken;
-    } while (continuationToken);
-    return items;
+async function getReposiliteVersions(options, repository) {
+    const { reposiliteUrl, groupId, dependency: { artifactId } } = options;
+    const artifactPath = [repository, ...groupId.split('.'), artifactId]
+        .map(encodeURIComponent)
+        .join('/');
+    const baseUrl = reposiliteUrl.replace(/\/+$/, '');
+    const response = await fetch(`${baseUrl}/api/maven/versions/${artifactPath}`);
+    if (response.status === 404) {
+        return [];
+    }
+    if (!response.ok) {
+        throw new Error(`Reposilite lookup failed for ${artifactId} in ${repository}: HTTP ${response.status}`);
+    }
+    const data = (await response.json());
+    return data.versions;
 }
 
 function getBooleanInput(name, defaultValue) {
@@ -28281,9 +28260,10 @@ async function run() {
             rootPath: getInput('rootPath', { required: false }) || '.',
             versionCatalog: getInput('versionCatalog', { required: false }) ||
                 'gradle/libs.versions.toml',
-            nexusUrl: getInput('nexusUrl', { required: false }) ||
-                'https://maven.twelveiterations.com/service/rest/v1/search',
-            repository: getInput('repository', { required: false }) || 'maven-public',
+            reposiliteUrl: getInput('reposiliteUrl', { required: false }) ||
+                'https://maven.twelveiterations.com',
+            repository: getInput('repository', { required: false }) || 'releases',
+            snapshotRepository: getInput('snapshotRepository', { required: false }) || 'snapshots',
             groupId: getInput('groupId', { required: false }) || 'net.blay09.mods',
             rejectIfNotDeclared: getBooleanInput('rejectIfNotDeclared', true),
             rejectOnFutureVersion: getBooleanInput('rejectOnFutureVersion', true),

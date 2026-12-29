@@ -9,8 +9,9 @@ export interface DependencyConfig {
 export interface ValidateLatestVersionOptions {
   rootPath: string
   versionCatalog: string
-  nexusUrl: string
+  reposiliteUrl: string
   repository: string
+  snapshotRepository: string
   groupId: string
   rejectIfNotDeclared?: boolean
   rejectOnFutureVersion: boolean
@@ -29,16 +30,6 @@ export interface ValidationResult {
   success: boolean
   result?: DependencyVersionResult
   failures: string[]
-}
-
-interface NexusSearchResult {
-  continuationToken?: string | null
-  items?: NexusSearchItem[]
-}
-
-interface NexusSearchItem {
-  version?: string
-  repository?: string
 }
 
 export function readVersionCatalog(
@@ -153,14 +144,13 @@ export async function validateLatestVersion(
   const branch = versionBranch(configuredVersion)
   const latestVersion = await findLatestVersion(
     options,
-    dependency.artifactId,
-    `${branch}.*`,
+    branch,
     isSnapshotVersion(configuredVersion)
   )
 
   if (!latestVersion) {
     failures.push(
-      `Could not find a Nexus release for ${dependency.artifactId} ${branch}.*`
+      `Could not find a Reposilite version for ${dependency.artifactId} ${branch}.*`
     )
 
     return {
@@ -200,74 +190,47 @@ export async function validateLatestVersion(
 
 async function findLatestVersion(
   options: ValidateLatestVersionOptions,
-  artifactId: string,
-  versionPattern: string,
+  branch: string,
   configuredVersionIsSnapshot: boolean
 ): Promise<string | undefined> {
-  const versions = await searchNexus(options, artifactId, versionPattern)
-  const candidates = versions
-    .filter((item) => {
-      if (item.repository === 'maven-releases') {
-        return true
-      }
-
-      return (
-        !options.rejectOnSnapshotVersion &&
-        configuredVersionIsSnapshot &&
-        item.repository === 'maven-snapshots'
-      )
-    })
-    .map((item) => normalizeNexusVersion(item))
-    .filter((version): version is string => Boolean(version))
-
-  candidates.sort(compareVersions).reverse()
-  return candidates[0]
-}
-
-function normalizeNexusVersion(item: NexusSearchItem): string | undefined {
-  if (!item.version || item.repository !== 'maven-snapshots') {
-    return item.version
+  const repositories = [options.repository]
+  if (configuredVersionIsSnapshot && !options.rejectOnSnapshotVersion) {
+    repositories.push(options.snapshotRepository)
   }
 
-  return item.version.replace(/-\d{8}\.\d{6}-\d+$/, '-SNAPSHOT')
+  const versions = await Promise.all(
+    repositories.map((repository) => getReposiliteVersions(options, repository))
+  )
+  return versions
+    .flat()
+    .filter((version) => version.startsWith(`${branch}.`))
+    .sort(compareVersions)
+    .at(-1)
 }
 
-async function searchNexus(
+async function getReposiliteVersions(
   options: ValidateLatestVersionOptions,
-  artifactId: string,
-  versionPattern: string
-): Promise<NexusSearchItem[]> {
-  const queryParams = new URLSearchParams({
-    repository: options.repository,
-    group: options.groupId,
-    name: artifactId,
-    version: versionPattern,
-    sort: 'version'
-  })
-
-  const items: NexusSearchItem[] = []
-  let continuationToken: string | null | undefined = null
-
-  do {
-    if (continuationToken) {
-      queryParams.set('continuationToken', continuationToken)
-    } else {
-      queryParams.delete('continuationToken')
-    }
-
-    const response = await fetch(
-      `${options.nexusUrl}?${queryParams.toString()}`
+  repository: string
+): Promise<string[]> {
+  const {
+    reposiliteUrl,
+    groupId,
+    dependency: { artifactId }
+  } = options
+  const artifactPath = [repository, ...groupId.split('.'), artifactId]
+    .map(encodeURIComponent)
+    .join('/')
+  const baseUrl = reposiliteUrl.replace(/\/+$/, '')
+  const response = await fetch(`${baseUrl}/api/maven/versions/${artifactPath}`)
+  if (response.status === 404) {
+    return []
+  }
+  if (!response.ok) {
+    throw new Error(
+      `Reposilite lookup failed for ${artifactId} in ${repository}: HTTP ${response.status}`
     )
-    if (!response.ok) {
-      throw new Error(
-        `Nexus search failed for ${artifactId}: HTTP ${response.status}`
-      )
-    }
+  }
 
-    const data = (await response.json()) as NexusSearchResult
-    items.push(...(data.items ?? []))
-    continuationToken = data.continuationToken
-  } while (continuationToken)
-
-  return items
+  const data = (await response.json()) as { versions: string[] }
+  return data.versions
 }

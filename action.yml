@@ -17,14 +17,18 @@ inputs:
     description: 'Path to the Gradle version catalog, relative to rootPath'
     required: false
     default: 'gradle/libs.versions.toml'
-  nexusUrl:
-    description: 'Nexus search API URL'
+  reposiliteUrl:
+    description: 'Reposilite base URL'
     required: false
-    default: 'https://maven.twelveiterations.com/service/rest/v1/search'
+    default: 'https://maven.twelveiterations.com'
   repository:
-    description: 'Nexus repository to search'
+    description: 'Reposilite release repository'
     required: false
-    default: 'maven-public'
+    default: 'releases'
+  snapshotRepository:
+    description: 'Reposilite snapshot repository'
+    required: false
+    default: 'snapshots'
   groupId:
     description: 'Maven group id to search'
     required: false

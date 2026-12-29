@@ -23,6 +23,17 @@ const FIXTURES_DIR = path.join(__dirname, '..', '__fixtures__')
 describe('validateLatestVersion', () => {
   const rootDir = path.join(FIXTURES_DIR, 'temp_latest_versions')
   const catalogPath = path.join(rootDir, 'gradle', 'libs.versions.toml')
+  const options = {
+    rootPath: rootDir,
+    versionCatalog: 'gradle/libs.versions.toml',
+    reposiliteUrl: 'https://reposilite.example',
+    repository: 'releases',
+    snapshotRepository: 'snapshots',
+    groupId: 'net.blay09.mods',
+    rejectOnFutureVersion: true,
+    rejectOnSnapshotVersion: true,
+    dependency: { versionKey: 'balm', artifactId: 'balm-common' }
+  }
   let fetchMock: jest.MockedFunction<typeof fetch>
 
   beforeEach(() => {
@@ -40,34 +51,17 @@ describe('validateLatestVersion', () => {
     fs.writeFileSync(catalogPath, content)
   }
 
-  function mockNexusVersions(versions: string[]): void {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        items: versions.map((version) => ({
-          version,
-          repository: 'maven-releases'
-        }))
-      })
-    } as Response)
+  function mockReposiliteVersions(versions: string[]): void {
+    fetchMock.mockResolvedValueOnce(Response.json({ versions }))
   }
 
   it('returns success when the configured version is latest on its branch', async () => {
     writeCatalog(`[versions]
 balm = "26.2.0.6"
 `)
-    mockNexusVersions(['26.2.0.6'])
+    mockReposiliteVersions(['26.2.0.6'])
 
-    const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
-    })
+    const result = await validateLatestVersion(options)
 
     expect(result.success).toBe(true)
     expect(result.failures).toEqual([])
@@ -80,26 +74,17 @@ balm = "26.2.0.6"
       upToDate: true
     })
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://nexus.example/search?repository=maven-public&group=net.blay09.mods&name=balm-common&version=26.2.*&sort=version'
+      'https://reposilite.example/api/maven/versions/releases/net/blay09/mods/balm-common'
     )
   })
 
-  it('fails when Nexus has a newer version on the configured branch', async () => {
+  it('fails when Reposilite has a newer version on the configured branch', async () => {
     writeCatalog(`[versions]
 balm = "26.2.0.6"
 `)
-    mockNexusVersions(['26.2.0.7', '26.2.0.6'])
+    mockReposiliteVersions(['26.2.0.7', '26.2.0.6'])
 
-    const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
-    })
+    const result = await validateLatestVersion(options)
 
     expect(result).toMatchObject({
       success: false,
@@ -107,55 +92,33 @@ balm = "26.2.0.6"
     })
   })
 
-  it('follows Nexus continuation tokens', async () => {
-    writeCatalog(`[versions]
-balm = "26.2.0.6"
-`)
-    fetchMock
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          continuationToken: 'next-page',
-          items: [{ version: '26.2.0.6', repository: 'maven-releases' }]
-        })
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          items: [{ version: '26.2.0.7', repository: 'maven-releases' }]
-        })
-      } as Response)
+  it('reports when only other branches are available', async () => {
+    writeCatalog('[versions]\nbalm = "26.2.0.6"')
+    mockReposiliteVersions(['26.20.0.7', '26.3.0.1'])
 
-    const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
-    })
+    const result = await validateLatestVersion(options)
+    expect(result.failures).toEqual([
+      'Could not find a Reposilite version for balm-common 26.2.*'
+    ])
+  })
 
-    expect(result.success).toBe(false)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock.mock.calls[1][0]).toContain('continuationToken=next-page')
+  it('reports repository errors other than 404', async () => {
+    writeCatalog('[versions]\nbalm = "26.2.0.6"')
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+
+    await expect(validateLatestVersion(options)).rejects.toThrow(
+      'Reposilite lookup failed for balm-common in releases: HTTP 503'
+    )
   })
 
   it('reports missing catalog keys', async () => {
     writeCatalog(`[versions]
 balm = "26.2.0.6"
 `)
-    mockNexusVersions(['26.2.0.6'])
+    mockReposiliteVersions(['26.2.0.6'])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
+      ...options,
       dependency: { versionKey: 'shogi', artifactId: 'shogi-common' }
     })
 
@@ -169,17 +132,11 @@ balm = "26.2.0.6"
     writeCatalog(`[versions]
 balm = "26.2.0.6"
 `)
-    mockNexusVersions(['26.2.0.6'])
+    mockReposiliteVersions(['26.2.0.6'])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
+      ...options,
       rejectIfNotDeclared: false,
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
       dependency: { versionKey: 'shogi', artifactId: 'shogi-common' }
     })
 
@@ -191,18 +148,9 @@ balm = "26.2.0.6"
     writeCatalog(`[versions]
 balm = "26.2.0.8"
 `)
-    mockNexusVersions(['26.2.0.7'])
+    mockReposiliteVersions(['26.2.0.7'])
 
-    const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
-    })
+    const result = await validateLatestVersion(options)
 
     expect(result).toMatchObject({
       success: false,
@@ -219,38 +167,23 @@ balm = "26.2.0.8"
     writeCatalog(`[versions]
 balm = "26.2.0.8"
 `)
-    mockNexusVersions(['26.2.0.7'])
+    mockReposiliteVersions(['26.2.0.7'])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: false,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
+      ...options,
+      rejectOnFutureVersion: false
     })
 
     expect(result.success).toBe(true)
     expect(result.failures).toEqual([])
   })
 
-  it('fails snapshot versions before querying Nexus', async () => {
+  it('fails snapshot versions before querying Reposilite', async () => {
     writeCatalog(`[versions]
 balm = "26.2.0.8-SNAPSHOT"
 `)
 
-    const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: true,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
-    })
+    const result = await validateLatestVersion(options)
 
     expect(result).toEqual({
       success: false,
@@ -263,17 +196,13 @@ balm = "26.2.0.8-SNAPSHOT"
     writeCatalog(`[versions]
 balm = "26.2.0.8-SNAPSHOT"
 `)
-    mockNexusVersions(['26.2.0.7'])
+    mockReposiliteVersions(['26.2.0.7'])
+    mockReposiliteVersions([])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
+      ...options,
       rejectOnFutureVersion: false,
-      rejectOnSnapshotVersion: false,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
+      rejectOnSnapshotVersion: false
     })
 
     expect(result.success).toBe(true)
@@ -284,30 +213,14 @@ balm = "26.2.0.8-SNAPSHOT"
     writeCatalog(`[versions]
 balm = "26.3.0.1"
 `)
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        items: [
-          { version: '26.3.0.1', repository: 'maven-releases' },
-          {
-            version: '26.3.0.2-20260901.171300-11',
-            repository: 'maven-snapshots'
-          }
-        ]
-      })
-    } as Response)
+    mockReposiliteVersions(['26.3.0.1'])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: false,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
+      ...options,
+      rejectOnSnapshotVersion: false
     })
 
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({
       success: true,
       failures: [],
@@ -319,33 +232,36 @@ balm = "26.3.0.1"
     })
   })
 
+  it('compares snapshots against newer releases on the same branch', async () => {
+    writeCatalog('[versions]\nbalm = "26.4.0.4-SNAPSHOT"')
+    mockReposiliteVersions(['26.4.0.10', '26.4.0.9'])
+    mockReposiliteVersions(['26.4.0.4-SNAPSHOT', '26.5.0.1-SNAPSHOT'])
+
+    const result = await validateLatestVersion({
+      ...options,
+      rejectOnSnapshotVersion: false
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.result?.latestVersion).toBe('26.4.0.10')
+  })
+
   it('accepts a snapshot as latest when no release exists yet', async () => {
     writeCatalog(`[versions]
 balm = "26.2.0.8-SNAPSHOT"
 `)
-    fetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        items: [
-          {
-            version: '26.2.0.8-20260901.171300-11',
-            repository: 'maven-snapshots'
-          }
-        ]
-      })
-    } as Response)
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    mockReposiliteVersions(['26.2.0.8-SNAPSHOT'])
 
     const result = await validateLatestVersion({
-      rootPath: rootDir,
-      versionCatalog: 'gradle/libs.versions.toml',
-      nexusUrl: 'https://nexus.example/search',
-      repository: 'maven-public',
-      groupId: 'net.blay09.mods',
-      rejectOnFutureVersion: true,
-      rejectOnSnapshotVersion: false,
-      dependency: { versionKey: 'balm', artifactId: 'balm-common' }
+      ...options,
+      rejectOnSnapshotVersion: false
     })
 
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://reposilite.example/api/maven/versions/snapshots/net/blay09/mods/balm-common'
+    )
     expect(result).toMatchObject({
       success: true,
       failures: [],
